@@ -1,0 +1,46 @@
+name: Validate Bicep & Scripts
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Lint and compile Bicep
+        run: |
+          az bicep version
+          az bicep lint --file infra/main.bicep
+          az bicep build --file infra/main.bicep --outfile /tmp/azuredeploy.generated.json
+
+      - name: Verify infra/azuredeploy.json is in sync with infra/main.bicep
+        run: |
+          python3 - <<'PY'
+          import json, sys
+
+          def normalize(path):
+              d = json.load(open(path, encoding="utf-8"))
+              # Ignore compiler version stamp differences between local and CI bicep versions
+              d.get("metadata", {}).pop("_generator", None)
+              return d
+
+          committed = normalize("infra/azuredeploy.json")
+          generated = normalize("/tmp/azuredeploy.generated.json")
+          if committed != generated:
+              print("ERROR: infra/azuredeploy.json is out of sync with infra/main.bicep.", file=sys.stderr)
+              print("Run: az bicep build --file infra/main.bicep --outfile infra/azuredeploy.json", file=sys.stderr)
+              sys.exit(1)
+          print("OK: infra/azuredeploy.json matches infra/main.bicep")
+          PY
+
+      - name: Validate parameter JSON and shell script syntax
+        run: |
+          python3 -m json.tool infra/main.parameters.json > /dev/null
+          bash -n scripts/setup-copilot-cli.sh

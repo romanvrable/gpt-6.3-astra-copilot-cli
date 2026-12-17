@@ -1,0 +1,196 @@
+{
+  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+  "contentVersion": "1.0.0.0",
+  "metadata": {
+    "_generator": {
+      "name": "bicep",
+      "version": "0.50.24.23643",
+      "templateHash": "1005359579003973191"
+    }
+  },
+  "parameters": {
+    "location": {
+      "type": "string",
+      "defaultValue": "swedencentral",
+      "allowedValues": [
+        "swedencentral",
+        "eastus2"
+      ],
+      "metadata": {
+        "description": "Azure region where GPT-6.3 Astra (2026-12-11) is generally available in Microsoft Foundry. Sweden Central (EU) or East US 2 (US) are recommended."
+      }
+    },
+    "namePrefix": {
+      "type": "string",
+      "defaultValue": "astra-cli",
+      "minLength": 3,
+      "maxLength": 14,
+      "metadata": {
+        "description": "Short lowercase prefix combined with a unique resource-group hash to name your Microsoft Foundry resource (letters, numbers, hyphens)."
+      }
+    },
+    "deploymentSku": {
+      "type": "string",
+      "defaultValue": "GlobalStandard",
+      "allowedValues": [
+        "GlobalStandard",
+        "DataZoneStandard"
+      ],
+      "metadata": {
+        "description": "Deployment SKU. GlobalStandard gives 250K TPM default quota on Visual Studio Enterprise subscriptions; DataZoneStandard gives 100K TPM with EU/US data-zone processing."
+      }
+    },
+    "capacity": {
+      "type": "int",
+      "defaultValue": 250,
+      "minValue": 10,
+      "maxValue": 1000,
+      "metadata": {
+        "description": "Tokens-per-minute capacity in thousands (e.g., 250 = 250K TPM). Use 250 for GlobalStandard (recommended for Copilot CLI) or 100 if you choose DataZoneStandard."
+      }
+    },
+    "deploymentName": {
+      "type": "string",
+      "defaultValue": "gpt-6.3-astra",
+      "minLength": 2,
+      "maxLength": 64,
+      "metadata": {
+        "description": "Deployment name passed as the model/wireModel in Copilot CLI. Keeping the default \"gpt-6.3-astra\" makes configuration effortless."
+      }
+    },
+    "modelVersion": {
+      "type": "string",
+      "defaultValue": "2026-12-11",
+      "metadata": {
+        "description": "GPT-6.3 Astra model version to deploy."
+      }
+    },
+    "disableLocalAuth": {
+      "type": "bool",
+      "defaultValue": false,
+      "metadata": {
+        "description": "Keep false (default) to authenticate Copilot CLI with an API key out of the box without Entra RBAC setup. Set true only if your organization policy requires keyless Entra ID authentication."
+      }
+    }
+  },
+  "variables": {
+    "suffix": "[substring(uniqueString(resourceGroup().id, parameters('namePrefix')), 0, 8)]",
+    "cleanPrefix": "[toLower(replace(parameters('namePrefix'), '_', '-'))]",
+    "foundryName": "[take(format('{0}-aif-{1}', variables('cleanPrefix'), variables('suffix')), 32)]",
+    "recommendedMaxPromptTokens": "[if(greaterOrEquals(parameters('capacity'), 250), 180000, if(greaterOrEquals(parameters('capacity'), 100), 70000, 32000))]",
+    "recommendedMaxContextWindowTokens": "[if(greaterOrEquals(parameters('capacity'), 250), 215000, if(greaterOrEquals(parameters('capacity'), 100), 90000, 48000))]",
+    "recommendedMaxOutputTokens": "[if(greaterOrEquals(parameters('capacity'), 250), 32768, 16384)]"
+  },
+  "resources": [
+    {
+      "type": "Microsoft.CognitiveServices/accounts",
+      "apiVersion": "2024-10-01",
+      "name": "[variables('foundryName')]",
+      "location": "[parameters('location')]",
+      "kind": "AIServices",
+      "sku": {
+        "name": "S0"
+      },
+      "identity": {
+        "type": "SystemAssigned"
+      },
+      "properties": {
+        "customSubDomainName": "[variables('foundryName')]",
+        "publicNetworkAccess": "Enabled",
+        "disableLocalAuth": "[parameters('disableLocalAuth')]"
+      }
+    },
+    {
+      "type": "Microsoft.CognitiveServices/accounts/deployments",
+      "apiVersion": "2024-10-01",
+      "name": "[format('{0}/{1}', variables('foundryName'), parameters('deploymentName'))]",
+      "sku": {
+        "name": "[parameters('deploymentSku')]",
+        "capacity": "[parameters('capacity')]"
+      },
+      "properties": {
+        "model": {
+          "format": "OpenAI",
+          "name": "gpt-6.3-astra",
+          "version": "[parameters('modelVersion')]"
+        },
+        "versionUpgradeOption": "OnceNewDefaultVersionAvailable"
+      },
+      "dependsOn": [
+        "[resourceId('Microsoft.CognitiveServices/accounts', variables('foundryName'))]"
+      ]
+    }
+  ],
+  "outputs": {
+    "foundryAccountName": {
+      "type": "string",
+      "metadata": {
+        "description": "Name of the created Microsoft Foundry (AIServices) resource."
+      },
+      "value": "[variables('foundryName')]"
+    },
+    "resourceGroupName": {
+      "type": "string",
+      "metadata": {
+        "description": "Resource group containing the deployment."
+      },
+      "value": "[resourceGroup().name]"
+    },
+    "openaiBaseUrl": {
+      "type": "string",
+      "metadata": {
+        "description": "Azure OpenAI baseUrl for GitHub Copilot CLI providers.json (type: \"azure\", wireApi: \"responses\")."
+      },
+      "value": "[format('https://{0}.openai.azure.com', variables('foundryName'))]"
+    },
+    "foundryBaseUrl": {
+      "type": "string",
+      "metadata": {
+        "description": "Microsoft Foundry services base URL (for Pi / Azure AI Inference clients)."
+      },
+      "value": "[format('https://{0}.services.ai.azure.com', variables('foundryName'))]"
+    },
+    "deploymentName": {
+      "type": "string",
+      "metadata": {
+        "description": "Deployment name to use as wireModel and id."
+      },
+      "value": "[parameters('deploymentName')]"
+    },
+    "capacityKTokensPerMin": {
+      "type": "int",
+      "metadata": {
+        "description": "Provisioned TPM capacity in thousands of tokens per minute."
+      },
+      "value": "[parameters('capacity')]"
+    },
+    "recommendedMaxPromptTokens": {
+      "type": "int",
+      "metadata": {
+        "description": "Recommended maxPromptTokens for Copilot CLI providers.json based on your provisioned TPM."
+      },
+      "value": "[variables('recommendedMaxPromptTokens')]"
+    },
+    "recommendedMaxContextWindowTokens": {
+      "type": "int",
+      "metadata": {
+        "description": "Recommended maxContextWindowTokens for Copilot CLI providers.json based on your provisioned TPM."
+      },
+      "value": "[variables('recommendedMaxContextWindowTokens')]"
+    },
+    "recommendedMaxOutputTokens": {
+      "type": "int",
+      "metadata": {
+        "description": "Recommended maxOutputTokens for Copilot CLI providers.json based on your provisioned TPM."
+      },
+      "value": "[variables('recommendedMaxOutputTokens')]"
+    },
+    "keysPortalUrl": {
+      "type": "string",
+      "metadata": {
+        "description": "Direct Azure Portal link to copy Key 1 safely (keys are never emitted in ARM deployment outputs)."
+      },
+      "value": "[format('https://portal.azure.com/#@/resource{0}/keys', resourceId('Microsoft.CognitiveServices/accounts', variables('foundryName')))]"
+    }
+  }
+}
